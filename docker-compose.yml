@@ -1,0 +1,25 @@
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      - LOAD_SAMPLE_DOCS=1
+      # - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    depends_on: [db]
+  # PostgreSQL + pgvector: persistent vector store (see db/schema.sql).
+  # The API uses its in-memory store by default; this service provides
+  # the production persistence layer the schema targets.
+  # Alternative: swap this for Qdrant (qdrant/qdrant, port 6333) — the
+  # store interface in app/store.py is what either backend implements.
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ragpassword}  # dev only; set in .env for real use
+      POSTGRES_DB: rag
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+volumes:
+  pgdata:
