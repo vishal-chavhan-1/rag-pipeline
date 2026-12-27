@@ -55,7 +55,9 @@ def _extractive_answer(question: str, hits: list[SearchHit],
     scored.sort(key=lambda x: x[0], reverse=True)
     # Keep only sentences with meaningful query overlap — weak matches
     # from lower-ranked chunks add noise, not grounding.
-    cutoff = max(0.3, scored[0][0] * 0.5)
+    # Never filter out every sentence: a paraphrased question can score
+    # below 0.3 on its best sentence, which used to yield an empty answer.
+    cutoff = min(max(0.3, scored[0][0] * 0.5), scored[0][0])
     scored = [s for s in scored if s[0] >= cutoff]
     picked, seen = [], set()
     for _, n, sentence in scored:

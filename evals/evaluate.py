@@ -1,6 +1,7 @@
 """Ragas-style evaluation without the heavy dependency.
 
-Metrics over a small labelled QA set (evals/qa_set.json):
+Metrics over the labelled QA set (evals/qa_set.json, 34 questions:
+one per distinct fact in the 3 sample documents):
   - hit_rate@k / recall@k : expected document appears in top-k hits
   - MRR                   : mean reciprocal rank of the expected doc
   - answer_term_hit       : expected fact terms appear in the answer

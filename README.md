@@ -89,6 +89,31 @@ python -m evals.evaluate --k 3
 # hit_rate@k / recall@k, MRR, answer-term hit rate, mean groundedness
 ```
 
+Labelled set: **34 questions** in `evals/qa_set.json` — one per distinct
+fact in the 3 sample documents (11 handbook, 12 engineering onboarding,
+11 product FAQ), each with an expected document and expected answer terms
+verified against that document. The set is deliberately not padded to a
+round number: the sample corpus contains only 34 distinct answerable
+facts, so more questions would be duplicate paraphrases of the same facts.
+
+Measured offline (hashing embedder + extractive answerer, `--k 3`):
+
+| Metric | Value |
+|---|---|
+| hit_rate@3 / recall@3 | 1.000 (34/34, all rank 1) |
+| MRR | 1.000 |
+| answer-term hit rate | 0.941 (32/34) |
+| mean groundedness | 1.000 |
+
+Read hit_rate@3/MRR with the corpus size in mind: 3 documents / 6 chunks
+means retrieval is close to saturated, so those two numbers show the
+pipeline is wired correctly, not that it would score 1.0 on a large
+corpus. The informative signal is answer-term hit rate — the 2 misses are
+paraphrased questions ("undo a bad deploy", "export format") where the
+right document ranks first but the extractive answerer picks the wrong
+sentence. A larger, real corpus is needed before quoting retrieval
+metrics as a quality claim.
+
 ## Tests
 
 ```bash
