@@ -1,7 +1,6 @@
 """Ragas-style evaluation without the heavy dependency.
 
-Metrics over the labelled QA set (evals/qa_set.json, 34 questions:
-one per distinct fact in the 3 sample documents):
+Metrics over a small labelled QA set (evals/qa_set.json):
   - hit_rate@k / recall@k : expected document appears in top-k hits
   - MRR                   : mean reciprocal rank of the expected doc
   - answer_term_hit       : expected fact terms appear in the answer
@@ -21,6 +20,7 @@ from app.main import store
 from app.textutil import content_tokens
 
 QA_PATH = Path(__file__).resolve().parent / "qa_set.json"
+HARD_PATH = Path(__file__).resolve().parent / "qa_hard.json"
 
 
 def groundedness(answer: str, sources: list[dict]) -> float:
@@ -82,7 +82,13 @@ def evaluate(qa_set: list[dict], k: int = 3, search_store=None) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--k", type=int, default=3)
+    parser.add_argument("--hard", action="store_true",
+                        help="run the harder held-out set (qa_hard.json)")
     args = parser.parse_args()
+    if args.hard:
+        qa_set = json.loads(HARD_PATH.read_text(encoding="utf-8"))
+        print(json.dumps(evaluate_hard(qa_set), indent=2))
+        return
     if args.k < 1:
         parser.error("--k must be >= 1")
     qa_set = json.loads(QA_PATH.read_text(encoding="utf-8"))
@@ -92,6 +98,44 @@ def main():
         print(f"[{mark}] rank={row['rank']} grounded={row['groundedness']} "
               f"{row['question']}")
     print(json.dumps(report, indent=2))
+
+
+
+
+
+def evaluate_hard(qa_set: list[dict], search_store=None) -> dict:
+    """Harder held-out set: paraphrases, synonyms, typos, negation,
+    multi-fact and no-answer (expected_doc=null) questions."""
+    search_store = search_store or store
+    answerable = [q for q in qa_set if q.get("expected_doc")]
+    no_answer = [q for q in qa_set if not q.get("expected_doc")]
+    hit1 = hit3 = correct = 0
+    rr = 0.0
+    for item in answerable:
+        hits = search_store.search(item["question"], top_k=5)
+        docs = [h.chunk.doc_name for h in hits]
+        rank = docs.index(item["expected_doc"]) + 1 if item["expected_doc"] in docs else 0
+        hit1 += rank == 1
+        hit3 += 0 < rank <= 3
+        rr += 1.0 / rank if rank else 0.0
+        result = answer_question(item["question"], hits)
+        correct += bool(
+            result["mode"] != "insufficient_context" and all(
+                t.lower() in result["answer"].lower()
+                for t in item.get("expected_terms", [])))
+    refused = sum(
+        answer_question(q["question"],
+                        search_store.search(q["question"], top_k=5))["mode"]
+        == "insufficient_context" for q in no_answer)
+    n, m = max(1, len(answerable)), max(1, len(no_answer))
+    return {
+        "answerable": len(answerable), "hit_at_1": round(hit1 / n, 3),
+        "hit_at_3": round(hit3 / n, 3), "mrr": round(rr / n, 3),
+        "answer_correct": round(correct / n, 3),
+        "no_answer": len(no_answer),
+        "no_answer_correct": round(refused / m, 3),
+        "overall": round((correct + refused) / max(1, len(qa_set)), 3),
+    }
 
 
 if __name__ == "__main__":
