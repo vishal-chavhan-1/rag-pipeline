@@ -16,9 +16,9 @@ from collections import Counter
 
 import httpx
 
-from .textutil import tokenize
+from .textutil import SYNONYMS, normalize_tokens
 
-HASH_DIM = 512
+HASH_DIM = 1024  # wider: char n-grams need room to avoid collisions
 
 
 def _hash_index(token: str, dim: int) -> tuple[int, float]:
@@ -33,8 +33,17 @@ class HashingEmbedder:
     dim = HASH_DIM
 
     def embed(self, text: str) -> list[float]:
-        tokens = tokenize(text)
-        features = Counter(tokens)
+        tokens = normalize_tokens(text)
+        features = Counter()
+        for token in tokens:
+            features[token] += 1.0
+            # Synonyms share a soft feature so paraphrases land nearby.
+            for syn in SYNONYMS.get(token, ()):
+                features[f"syn:{syn}"] += 0.35
+            # Character 3-grams: one-typo variants stay close in space.
+            padded = f"#{token}#"
+            for i in range(len(padded) - 2):
+                features[f"c:{padded[i:i + 3]}"] += 0.30
         for a, b in zip(tokens, tokens[1:]):
             features[f"{a} {b}"] += 0.5  # bigrams carry phrase signal
         vec = [0.0] * self.dim
@@ -61,8 +70,9 @@ class OpenAIEmbedder:
         if not self.api_key:
             raise RuntimeError("OPENAI_API_KEY not set")
         resp = httpx.post(
-            "https://api.openai.com/v1/embeddings",
-            headers={"Authorization": f"Bearer {self.api_key}"},
+            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/embeddings",
+            headers=({} if self.api_key.strip().lower() in ("free","none","anonymous")
+                     else {"Authorization": f"Bearer {self.api_key}"}),
             json={"model": self.model, "input": texts},
             timeout=30,
         )
@@ -74,11 +84,41 @@ class OpenAIEmbedder:
         return self.embed_many([text])[0]
 
 
+class ResilientEmbedder:
+    """OpenAI-compatible embeddings with hashing fallback.
+
+    Some free chat providers (e.g. Pollinations) have no embeddings
+    endpoint. If the remote call fails, permanently switch to the
+    offline hashing embedder instead of crashing ingest/query.
+    (Chunks already embedded remotely keep their vectors; cosine()
+    returns 0.0 on dimension mismatch and BM25 still ranks them.)
+    """
+
+    def __init__(self, primary):
+        self.primary = primary
+        self.fallback = HashingEmbedder()
+        self.name = primary.name
+        self.dim = primary.dim
+
+    def embed_many(self, texts):
+        if self.primary is not None:
+            try:
+                return self.primary.embed_many(texts)
+            except Exception:
+                self.primary = None
+                self.name = "hashing (embeddings fallback)"
+                self.dim = self.fallback.dim
+        return self.fallback.embed_many(texts)
+
+    def embed(self, text):
+        return self.embed_many([text])[0]
+
+
 def get_embedder():
     provider = os.getenv("EMBEDDING_PROVIDER", "").lower()
     if provider == "openai" or (not provider and os.getenv("OPENAI_API_KEY")
                                 and os.getenv("USE_OPENAI_EMBEDDINGS") == "1"):
-        return OpenAIEmbedder()
+        return ResilientEmbedder(OpenAIEmbedder())
     return HashingEmbedder()
 
 

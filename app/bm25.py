@@ -6,7 +6,7 @@ terms (error codes, product names, IDs) that dense embeddings blur.
 import math
 from collections import Counter
 
-from .textutil import tokenize
+from .textutil import _edit_distance_le1, expand_tokens, normalize_tokens
 
 
 class BM25Index:
@@ -19,7 +19,7 @@ class BM25Index:
         self._total_len = 0
 
     def add(self, text: str) -> int:
-        tokens = tokenize(text)
+        tokens = normalize_tokens(text, drop_stopwords=False)
         self.doc_tokens.append(tokens)
         for token in set(tokens):
             self.doc_freq[token] += 1
@@ -35,7 +35,17 @@ class BM25Index:
 
     def scores(self, query: str) -> list[float]:
         """BM25 score of every indexed document for `query`."""
-        query_tokens = tokenize(query)
+        weighted = expand_tokens(normalize_tokens(query))
+        # Typo tolerance: a query stem absent from the whole vocabulary
+        # borrows the closest vocabulary term at reduced weight.
+        for token in list(weighted):
+            if token not in self.doc_freq and len(token) >= 5 and token.isalpha():
+                for cand in self.doc_freq:
+                    if (cand.isalpha() and abs(len(cand) - len(token)) <= 1
+                            and _edit_distance_le1(token, cand)):
+                        weighted[cand] = max(weighted.get(cand, 0.0), 0.7)
+                        break
+        query_tokens = list(weighted)
         results = []
         for tokens in self.doc_tokens:
             if not tokens:
@@ -49,7 +59,7 @@ class BM25Index:
                 if not tf:
                     continue
                 denom = tf + self.k1 * (1 - self.b + self.b * doc_len / (self.avg_len or 1))
-                score += self._idf(token) * (tf * (self.k1 + 1)) / denom
+                score += weighted[token] * self._idf(token) * (tf * (self.k1 + 1)) / denom
             results.append(score)
         return results
 

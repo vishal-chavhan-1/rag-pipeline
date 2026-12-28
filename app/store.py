@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from .bm25 import BM25Index
 from .chunking import chunk_text
 from .embeddings import cosine, get_embedder
-from .textutil import content_tokens, tokenize
+from .textutil import coverage, normalize_tokens, tokenize
 
 RRF_K = 60  # standard Reciprocal Rank Fusion constant
 
@@ -105,11 +105,13 @@ class InMemoryStore:
         # Reciprocal Rank Fusion of the two rankings.
         fused: dict[int, float] = {}
         for idx in set(dense_ranks) | set(sparse_ranks):
+            # Weighted RRF: BM25 (exact terms/numbers) is the more
+            # reliable signal offline; dense adds paraphrase recall.
             score = 0.0
             if idx in dense_ranks:
-                score += 1.0 / (RRF_K + dense_ranks[idx])
+                score += 0.85 / (RRF_K + dense_ranks[idx])
             if idx in sparse_ranks:
-                score += 1.0 / (RRF_K + sparse_ranks[idx])
+                score += 1.15 / (RRF_K + sparse_ranks[idx])
             fused[idx] = score
 
         shortlist = sorted(fused, key=lambda i: fused[i], reverse=True)[:candidate_pool]
@@ -129,17 +131,27 @@ class InMemoryStore:
 
     @staticmethod
     def _rerank_score(query: str, chunk: Chunk) -> float:
-        """Lexical reranker: how well does this chunk actually cover
-        the query? (A neural cross-encoder would slot in here.)"""
-        q_tokens = set(content_tokens(query))
-        if not q_tokens:
-            return 0.0
-        chunk_tokens = set(tokenize(chunk.text))
-        coverage = len(q_tokens & chunk_tokens) / len(q_tokens)
+        """Lexical reranker: stem/synonym/fuzzy query coverage, exact
+        phrase, heading-context match, and number/entity agreement.
+        (A neural cross-encoder would slot in here.)"""
+        cov, _missing = coverage(query, chunk.text)
         phrase = 1.0 if query.strip().lower() in chunk.text.lower() else 0.0
+        # Heading context is the chunk prefix before the first ". "
+        heading = chunk.text.split(". ", 1)[0]
+        heading_cov, _ = coverage(query, heading)
         title_tokens = set(tokenize(re.sub(r"[-_.]", " ", chunk.doc_name)))
-        title = len(q_tokens & title_tokens) / len(q_tokens)
-        return 0.7 * coverage + 0.2 * phrase + 0.1 * title
+        q_tokens = set(normalize_tokens(query))
+        title = (len(q_tokens & {t for t in title_tokens}) / len(q_tokens)
+                 if q_tokens else 0.0)
+        # Numbers in the question (prices, limits, versions) must be
+        # present in the chunk; a mismatch is strong negative evidence.
+        q_numbers = set(re.findall(r"\d+(?:\.\d+)?", query))
+        number = 0.0
+        if q_numbers:
+            chunk_numbers = set(re.findall(r"\d+(?:\.\d+)?", chunk.text))
+            number = len(q_numbers & chunk_numbers) / len(q_numbers)
+        return (0.62 * cov + 0.13 * heading_cov + 0.10 * phrase
+                + 0.10 * number + 0.05 * title)
 
     def stats(self) -> dict:
       with self._lock:
