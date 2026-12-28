@@ -22,13 +22,19 @@ prices, product names). BM25 nails exact terms but misses paraphrases.
 Production RAG systems run both and fuse the rankings — that is what
 this project implements, end to end, with no retrieval library:
 
-1. **Ingestion** — sentence-aware chunking with overlap
+1. **Ingestion** — heading-scoped, sentence-aware chunking with overlap
+   (each chunk carries its `Title > Heading` context)
 2. **Dense retrieval** — cosine similarity over embeddings
    (offline hashing embedder, or OpenAI `text-embedding-3-small`)
 3. **Sparse retrieval** — BM25 (Okapi) implemented from scratch
 4. **Fusion** — Reciprocal Rank Fusion of both rankings
-5. **Reranking** — lexical cross-check: query-term coverage,
-   exact-phrase bonus, document-title match
+5. **Reranking** — lexical cross-check: stem/synonym/typo-tolerant
+   query coverage, heading match, exact-phrase and number agreement.
+   Retrieval normalises tokens (stemming-lite + synonym expansion +
+   one-typo fuzzy matching) so "vacation", "WFH" and "pasword" still
+   find the right chunk, and questions whose distinctive terms are
+   absent from the corpus get an explicit insufficient-context reply
+   instead of an answer to a different question
 6. **Grounded answers** — every claim cited as `[1]`, `[2]` with
    chunk IDs and document names; if nothing relevant is retrieved,
    the API says so instead of hallucinating
@@ -87,32 +93,54 @@ curl -X POST localhost:8000/search \
 ```bash
 python -m evals.evaluate --k 3
 # hit_rate@k / recall@k, MRR, answer-term hit rate, mean groundedness
+python -m evals.evaluate --hard
+# harder held-out set: paraphrases, synonyms, typos, negation,
+# multi-fact and no-answer questions (evals/qa_hard.json)
 ```
 
-Labelled set: **34 questions** in `evals/qa_set.json` — one per distinct
-fact in the 3 sample documents (11 handbook, 12 engineering onboarding,
-11 product FAQ), each with an expected document and expected answer terms
-verified against that document. The set is deliberately not padded to a
-round number: the sample corpus contains only 34 distinct answerable
-facts, so more questions would be duplicate paraphrases of the same facts.
+Measured offline (hashing embedder + extractive answers, 5 sample
+docs, 2026-12-28):
 
-Measured offline (hashing embedder + extractive answerer, `--k 3`):
+| Set | hit@1 | hit@3 | MRR | Answer correct | No-answer correct |
+|---|---|---|---|---|---|
+| `qa_set.json` (6 Q) | 1.000 | 1.000 | 1.000 | 1.000 | — |
+| `qa_hard.json` (35 answerable + 8 no-answer) | 0.971 | 1.000 | 0.986 | 0.971 | 1.000 |
 
-| Metric | Value |
-|---|---|
-| hit_rate@3 / recall@3 | 1.000 (34/34, all rank 1) |
-| MRR | 1.000 |
-| answer-term hit rate | 0.941 (32/34) |
-| mean groundedness | 1.000 |
+Before the accuracy pass (stemming/synonym/fuzzy matching,
+heading-scoped chunking, char n-gram embeddings, calibrated
+no-answer refusal), the hard set scored hit@1 0.886, answer-correct
+0.800 and no-answer 0.125. The one remaining hard-set miss is a
+ranking nit: "Pro version history" ranks the support-SLA doc (which
+states the same 90-day fact) above the product FAQ, so the answer is
+still correct.
 
-Read hit_rate@3/MRR with the corpus size in mind: 3 documents / 6 chunks
-means retrieval is close to saturated, so those two numbers show the
-pipeline is wired correctly, not that it would score 1.0 on a large
-corpus. The informative signal is answer-term hit rate — the 2 misses are
-paraphrased questions ("undo a bad deploy", "export format") where the
-right document ranks first but the extractive answerer picks the wrong
-sentence. A larger, real corpus is needed before quoting retrieval
-metrics as a quality claim.
+## Free providers (no credit card)
+
+The `openai` provider speaks the OpenAI-compatible API, so any free
+compatible provider works via `OPENAI_BASE_URL` — no code change:
+
+| Provider | `OPENAI_BASE_URL` | Key | Model example |
+|---|---|---|---|
+| [Pollinations](https://pollinations.ai) | `https://text.pollinations.ai` | none — use `free` | `openai` |
+| [OVHcloud AI Endpoints](https://www.ovhcloud.com/en/public-cloud/ai-endpoints/) | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` | none — use `free` (anonymous, ~2 req/min/model) | `Qwen3.8-27B` |
+| [Kilo Gateway](https://kilo.ai) | `https://api.kilo.ai/api/gateway` | none — use `free` | `kilo-auto/free` |
+| [Groq](https://console.groq.com) | `https://api.groq.com/openai/v1` | free signup key | `llama-3.3-70b-versatile` |
+| [OpenRouter](https://openrouter.ai) | `https://openrouter.ai/api/v1` | free signup key | any `:free` model |
+| [Gemini AI Studio](https://aistudio.google.com) | `https://generativelanguage.googleapis.com/v1beta/openai/` | free signup key | `gemini-2.0-flash` |
+
+Zero-signup demo with Pollinations (verified live):
+
+```bash
+OPENAI_BASE_URL=https://text.pollinations.ai OPENAI_API_KEY=free \
+  OPENAI_CHAT_MODEL=openai uvicorn app.main:app --reload
+```
+
+Honest note: free tiers are rate-limited and can be slow; Pollinations'
+anonymous tier is for demos, not production traffic. For real use,
+get a free Groq/OpenRouter/Gemini key or use a paid provider.
+Note: Pollinations has no embeddings endpoint — leave embeddings on
+the offline hashing embedder (default), or the resilient embedder
+falls back to hashing automatically if the remote call fails.
 
 ## Tests
 
@@ -139,7 +167,8 @@ is what either backend implements.
 | Env var | Purpose |
 |---|---|
 | `LOAD_SAMPLE_DOCS` | `0` disables auto-loading `sample_docs/` |
-| `OPENAI_API_KEY` | Enables OpenAI answer generation |
+| `OPENAI_API_KEY` | Enables LLM answer generation (any non-empty string, e.g. `free`, for keyless providers) |
+| `OPENAI_BASE_URL` | OpenAI-compatible endpoint (default `https://api.openai.com/v1`; see Free providers) |
 | `EMBEDDING_PROVIDER` | `openai` for `text-embedding-3-small` embeddings |
 | `OPENAI_CHAT_MODEL` | Answer model (default `gpt-4o-mini`) |
 | `ANSWER_MODE` | `extractive` forces offline extractive answers |

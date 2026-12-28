@@ -1,0 +1,23 @@
+# Render Blueprint — free live demo. Deploy: Render Dashboard ->
+# New -> Blueprint -> connect this GitHub repo -> Apply.
+services:
+  - type: web
+    name: rag-pipeline
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      # Sample docs auto-load on every start (store is in-memory and
+      # resets when the free instance spins down — that's expected).
+      - key: LOAD_SAMPLE_DOCS
+        value: "1"
+      # Free provider (no signup/card) for LLM answers with citations.
+      # If it rate-limits, answers fall back to extractive mode.
+      - key: OPENAI_BASE_URL
+        value: https://text.pollinations.ai
+      - key: OPENAI_API_KEY
+        value: free
+      - key: OPENAI_CHAT_MODEL
+        value: openai
+      # NOTE: do NOT enable USE_OPENAI_EMBEDDINGS with Pollinations —
+      # it has no embeddings endpoint. Hashing embeddings stay on.
