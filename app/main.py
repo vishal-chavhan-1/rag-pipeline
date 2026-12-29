@@ -86,7 +86,15 @@ class QueryRequest(BaseModel):
 
 LANDING_HTML = '''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RAG Pipeline — Hybrid Search Q&amp;A</title><style>
+<title>RAG Pipeline — Hybrid Search Q&amp;A</title>
+<meta name="description" content="RAG Pipeline by Vishal Chavhan — hybrid BM25 and embedding search with rank fusion, reranking and cited answers. Live demo, works offline with zero API keys.">
+<meta property="og:title" content="RAG Pipeline — Hybrid Search Q&A">
+<meta property="og:description" content="RAG Pipeline by Vishal Chavhan — hybrid BM25 and embedding search with rank fusion, reranking and cited answers. Live demo, works offline with zero API keys.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://rag-pipeline.vishalchavhan.info/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="RAG Pipeline — Hybrid Search Q&A">
+<meta name="twitter:description" content="RAG Pipeline by Vishal Chavhan — hybrid BM25 and embedding search with rank fusion, reranking and cited answers. Live demo, works offline with zero API keys."><style>
 *{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b0f17;color:#e6edf3;line-height:1.6}
 .wrap{max-width:880px;margin:0 auto;padding:48px 20px 64px}
 .badge{display:inline-block;padding:4px 12px;border:1px solid #2b3a52;border-radius:999px;color:#7ee0c3;font-size:13px;background:#101a2a}
